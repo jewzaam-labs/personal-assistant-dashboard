@@ -69,11 +69,15 @@ def serve(
                 return  # closed by close()
             with conn:
                 try:
+                    conn.settimeout(5)  # a silent client must not stall accept
                     request = conn.recv(256).decode()
                     try:
                         on_request(*parse_request(request))
                         reply = b"ok\n"
                     except ValueError as exc:
+                        reply = f"error: {exc}\n".encode()
+                    except Exception as exc:
+                        logger.exception("IPC: handler failed")
                         reply = f"error: {exc}\n".encode()
                     conn.sendall(reply)
                 except (OSError, UnicodeDecodeError) as exc:

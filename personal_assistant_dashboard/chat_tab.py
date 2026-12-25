@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 CHAT_LOG_DIR = WORK_DIR / "scratch" / "chat-log"
 _CHAT_LOG_ENTRY = re.compile(
-    r"^## (You|Claude) \(([^)]+)\)\n(.*?)(?=^## |\Z)",
+    r"^## (You|Claude) \(([^)]+)\)\n(.*?)(?=^## (?:You|Claude) \(|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 _HISTORY_PAIRS = 5

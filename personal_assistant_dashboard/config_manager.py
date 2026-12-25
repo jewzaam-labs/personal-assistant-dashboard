@@ -50,6 +50,11 @@ def load_config(
 
     if not isinstance(data, dict):
         return _empty_config()
+    # A null or wrong-typed section would crash add/remove/format callers.
+    for key, default in _empty_config().items():
+        if not isinstance(data.get(key), type(default)):
+            data[key] = default
+    data["jira"] = [e for e in data["jira"] if isinstance(e, dict) and "key" in e]
     return data
 
 
