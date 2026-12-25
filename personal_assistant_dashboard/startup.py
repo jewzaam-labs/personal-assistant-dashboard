@@ -25,8 +25,8 @@ def _desktop_file_path() -> Path:
     return Path.home() / ".config" / "autostart" / _DESKTOP_FILENAME
 
 
-def set_run_on_startup(*, enabled: bool) -> None:
-    """Write or remove the XDG autostart .desktop file."""
+def set_run_on_startup(*, enabled: bool) -> bool:
+    """Write or remove the XDG autostart .desktop file; False on failure."""
     desktop_path = _desktop_file_path()
     try:
         if enabled:
@@ -46,6 +46,8 @@ X-GNOME-Autostart-enabled=true
             logger.info("XDG autostart file removed")
     except OSError:
         logger.warning("Failed to update XDG autostart file", exc_info=True)
+        return False
+    return True
 
 
 def get_run_on_startup() -> bool:
