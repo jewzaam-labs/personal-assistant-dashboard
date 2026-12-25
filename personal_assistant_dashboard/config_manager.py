@@ -36,10 +36,14 @@ def _empty_config() -> dict[str, Any]:
 def load_config(
     *,
     repo_path: Path = DEFAULT_STATE_PATH,
+    strict: bool = False,
 ) -> dict[str, Any]:
     """Load tracking config from the state repo.
 
-    Returns a default config if the file doesn't exist yet.
+    Returns a default config if the file doesn't exist yet. Malformed parts
+    are repaired in the returned copy with a warning; with ``strict`` the
+    load raises ValueError instead, so a read-modify-write caller never
+    saves the repaired (lossy) copy over the user's file.
     """
     config_file = _config_path(repo_path)
     if not config_file.exists():
@@ -49,13 +53,26 @@ def load_config(
         data = yaml.safe_load(f)
 
     if not isinstance(data, dict):
+        _repaired(config_file, "top level is not a mapping", strict)
         return _empty_config()
     # A null or wrong-typed section would crash add/remove/format callers.
     for key, default in _empty_config().items():
         if not isinstance(data.get(key), type(default)):
+            if data.get(key) is not None:
+                _repaired(config_file, f"{key!r} has the wrong type", strict)
             data[key] = default
-    data["jira"] = [e for e in data["jira"] if isinstance(e, dict) and "key" in e]
+    valid = [e for e in data["jira"] if isinstance(e, dict) and "key" in e]
+    if len(valid) != len(data["jira"]):
+        _repaired(config_file, "jira entries without a key", strict)
+    data["jira"] = valid
     return data
+
+
+def _repaired(config_file: Path, what: str, strict: bool) -> None:
+    msg = f"{config_file}: {what}"
+    if strict:
+        raise ValueError(f"{msg}; fix the file by hand before modifying it")
+    logger.warning("%s; ignoring the malformed part", msg)
 
 
 def save_config(
@@ -86,7 +103,7 @@ def add_jira_tracking(
     if tier not in ("awareness", "active"):
         raise ValueError(f"Invalid tier: {tier!r}. Must be 'awareness' or 'active'.")
 
-    config = load_config(repo_path=repo_path)
+    config = load_config(repo_path=repo_path, strict=True)
     jira_entries = config.setdefault("jira", [])
 
     for entry in jira_entries:
@@ -107,7 +124,7 @@ def remove_jira_tracking(
     repo_path: Path = DEFAULT_STATE_PATH,
 ) -> bool:
     """Remove a Jira epic from tracking. Returns True if found and removed."""
-    config = load_config(repo_path=repo_path)
+    config = load_config(repo_path=repo_path, strict=True)
     jira_entries = config.get("jira", [])
     original_len = len(jira_entries)
     config["jira"] = [e for e in jira_entries if e.get("key") != key]
@@ -125,7 +142,7 @@ def add_github_repo(
     repo_path: Path = DEFAULT_STATE_PATH,
 ) -> None:
     """Add a GitHub repo to track (format: owner/repo)."""
-    config = load_config(repo_path=repo_path)
+    config = load_config(repo_path=repo_path, strict=True)
     github = config.setdefault("github", {"repos": []})
     repos = github.setdefault("repos", [])
 
@@ -141,7 +158,7 @@ def remove_github_repo(
     repo_path: Path = DEFAULT_STATE_PATH,
 ) -> bool:
     """Remove a GitHub repo from tracking. Returns True if found."""
-    config = load_config(repo_path=repo_path)
+    config = load_config(repo_path=repo_path, strict=True)
     repos = config.get("github", {}).get("repos", [])
     if repo in repos:
         repos.remove(repo)
@@ -157,7 +174,7 @@ def add_calendar(
     repo_path: Path = DEFAULT_STATE_PATH,
 ) -> None:
     """Add a calendar to monitor."""
-    config = load_config(repo_path=repo_path)
+    config = load_config(repo_path=repo_path, strict=True)
     calendars = config.setdefault("calendars", [])
 
     if calendar_id not in calendars:
@@ -172,7 +189,7 @@ def remove_calendar(
     repo_path: Path = DEFAULT_STATE_PATH,
 ) -> bool:
     """Remove a calendar from monitoring. Returns True if found."""
-    config = load_config(repo_path=repo_path)
+    config = load_config(repo_path=repo_path, strict=True)
     calendars = config.get("calendars", [])
     if calendar_id in calendars:
         calendars.remove(calendar_id)
