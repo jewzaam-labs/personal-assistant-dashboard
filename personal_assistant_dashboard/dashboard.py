@@ -3829,9 +3829,6 @@ class Dashboard:
         except Exception as exc:
             logger.exception("Extend range failed")
             self._schedule(self._status_var.set, f"Error: {exc}")
-            self._schedule(
-                self.log_console, f"Calendar range fetch failed: {exc}", "error"
-            )
         finally:
             self._schedule(self._end_extend_range, fetched)
 
@@ -4013,7 +4010,6 @@ class Dashboard:
         except Exception as exc:
             logger.exception("Dashboard refresh failed")
             self._schedule(self._status_var.set, f"Error: {exc}")
-            self._schedule(self.log_console, f"Calendar refresh failed: {exc}", "error")
 
     def _show_cached_events(self, events: list[CalendarEvent]) -> None:
         """Render events from disk without _on_data_loaded's bell logic —
