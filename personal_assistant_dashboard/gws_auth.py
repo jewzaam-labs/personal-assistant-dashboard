@@ -71,6 +71,13 @@ class ScopeStatus:
 
 def check_scopes() -> ScopeStatus:
     """Check GWS CLI auth status and required scopes."""
+    status = _check_scopes()
+    if status.error:
+        logger.warning("GWS scope check failed: %s", status.error)
+    return status
+
+
+def _check_scopes() -> ScopeStatus:
     status = ScopeStatus()
 
     try:

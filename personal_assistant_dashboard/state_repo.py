@@ -50,7 +50,12 @@ def _run_git(
 
     cmd = ["git", "-C", str(repo_path), *args]
     logger.debug("Running: %s", " ".join(cmd))
-    return run_cmd(cmd, check=check)
+    try:
+        return run_cmd(cmd, check=check)
+    except subprocess.CalledProcessError as exc:
+        # CalledProcessError's message omits git's stderr, the actual cause.
+        logger.error("git %s failed: %s", args[0] if args else "", exc.stderr)
+        raise
 
 
 def init_repo(*, path: Path = DEFAULT_STATE_PATH) -> Path:

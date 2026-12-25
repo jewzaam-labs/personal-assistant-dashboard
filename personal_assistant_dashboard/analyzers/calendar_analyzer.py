@@ -215,6 +215,7 @@ def _load_current_events(
             data = json.load(f)
         if isinstance(data, list):
             return data
+        logger.warning("%s is %s, not a list", filepath, type(data).__name__)
         return []
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("Failed to load %s: %s", filepath, exc)
@@ -234,6 +235,9 @@ def _load_previous_events(
         data = json.loads(content)
         if isinstance(data, list):
             return data
+        logger.warning(
+            "Committed %s is %s, not a list", calendar_file, type(data).__name__
+        )
         return []
     except json.JSONDecodeError as exc:
         logger.warning("Failed to parse committed %s: %s", calendar_file, exc)

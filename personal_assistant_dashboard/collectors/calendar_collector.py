@@ -120,7 +120,8 @@ def collect_events_window(
         try:
             with open(output_file) as f:
                 existing = json.load(f)
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Discarding unreadable cache %s: %s", output_file, exc)
             existing = []
 
     window_start = time_min[:10]
@@ -197,6 +198,8 @@ def list_available_calendars() -> list[dict[str, str]]:
         )
     except FileNotFoundError:
         raise CalendarCollectorError(f"GWS CLI binary not found: {GWS_BINARY}.")
+    except subprocess.TimeoutExpired:
+        raise CalendarCollectorError("GWS CLI timed out listing calendars.")
 
     if result.returncode != 0:
         raise CalendarCollectorError(
