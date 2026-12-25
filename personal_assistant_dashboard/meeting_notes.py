@@ -88,8 +88,9 @@ def find_notes_file(
 
     for md_file in sorted(ndir.glob("*.md")):
         try:
-            content = md_file.read_text(encoding="utf-8")[:1024]
-        except OSError:
+            content = md_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            logger.warning("Skipping unreadable notes file: %s", md_file)
             continue
 
         match = _FRONTMATTER_RE.match(content)
@@ -113,6 +114,9 @@ def create_notes_file(
 ) -> Path:
     """Create a new meeting notes markdown file with YAML frontmatter.
 
+    Never overwrites an existing file: when the name is taken (two meetings
+    with the same start and title) a numeric suffix is added.
+
     Returns the path to the created file.
     """
     ndir = notes_dir(workspace)
@@ -120,6 +124,10 @@ def create_notes_file(
 
     filename = _notes_filename(event)
     filepath = ndir / filename
+    n = 2
+    while filepath.exists():
+        filepath = ndir / f"{Path(filename).stem}-{n}.md"
+        n += 1
 
     fm = _build_frontmatter(event)
     frontmatter_str = yaml.dump(fm, default_flow_style=False, sort_keys=False)
@@ -132,7 +140,10 @@ def create_notes_file(
 
 def open_notes_file(filepath: Path) -> None:
     """Open a notes file in the system default editor via xdg-open."""
-    subprocess.Popen(["xdg-open", str(filepath)])
+    try:
+        subprocess.Popen(["xdg-open", str(filepath)])
+    except OSError:
+        logger.warning("Could not open notes file %s", filepath, exc_info=True)
 
 
 def invoke_prep_skill(
