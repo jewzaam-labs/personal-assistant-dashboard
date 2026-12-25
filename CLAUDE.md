@@ -14,7 +14,7 @@ make check         # test-format + test-lint + test-typecheck + test-unit + test
 make run           # launch GUI (reads pa_workspace from config)
 ```
 
-Individual targets: `make format`, `make test-lint`, `make test-typecheck`, `make test-unit`, `make test-coverage`, `make mutation`.
+Individual targets: `make format`, `make test-lint`, `make test-typecheck`, `make test-unit`, `make test-coverage`, `make test-mutation`.
 
 Coverage target: 80% on non-UI code. UI modules (`dashboard.py`, `*_tab.py`, `config.py`) are excluded — Tkinter testing is impractical.
 
