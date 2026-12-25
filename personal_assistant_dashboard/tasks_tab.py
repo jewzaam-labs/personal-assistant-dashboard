@@ -179,10 +179,18 @@ class TasksTab:
         try:
             content = self._tasks_path.read_text(encoding="utf-8")
             self._mtime = self._tasks_path.stat().st_mtime
-        except (OSError, UnicodeDecodeError):
+        except (OSError, UnicodeDecodeError) as exc:
+            # The initial load was attempted: a later successful read must
+            # alert on new tasks instead of being treated as the baseline.
+            self._loaded = True
             self._tasks = []
             self._render()
-            self._status_var.set(f"{self._tasks_path.name} not found")
+            name = self._tasks_path.name
+            if isinstance(exc, UnicodeDecodeError):
+                logger.warning("%s is not valid UTF-8: %s", self._tasks_path, exc)
+                self._status_var.set(f"{name} is not valid UTF-8")
+            else:
+                self._status_var.set(f"{name} not found")
             return
         self._tasks = parse_tasks(content)
         new = [t for t in self._tasks if not t.done and t.key not in self._seen]
