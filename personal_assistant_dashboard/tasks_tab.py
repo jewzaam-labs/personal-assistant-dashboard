@@ -31,6 +31,7 @@ from personal_assistant_dashboard.tasks_md import (
     Task,
     bump_target,
     first_url,
+    is_safe_url,
     move_task,
     parse_tasks,
     section_label,
@@ -75,6 +76,7 @@ class TasksTab:
         self._notify_tab = notify_tab
         self._tasks: list[Task] = []
         self._seen: set[str] = set()
+        self._loaded = False  # an empty _seen alone does not mean first load
         self._collapsed: set[str] = set()
         self._mtime = 0.0
         self._rendered_day = date.today()
@@ -177,14 +179,15 @@ class TasksTab:
         try:
             content = self._tasks_path.read_text(encoding="utf-8")
             self._mtime = self._tasks_path.stat().st_mtime
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             self._tasks = []
             self._render()
             self._status_var.set(f"{self._tasks_path.name} not found")
             return
         self._tasks = parse_tasks(content)
         new = [t for t in self._tasks if not t.done and t.key not in self._seen]
-        had_seen = bool(self._seen)
+        had_seen = self._loaded or bool(self._seen)
+        self._loaded = True
         self._seen = {t.key for t in self._tasks}
         self._save_seen()
         self._render()
@@ -201,17 +204,21 @@ class TasksTab:
     def _schedule_poll(self) -> None:
         def _tick() -> None:
             try:
-                mtime = self._tasks_path.stat().st_mtime
-            except OSError:
-                mtime = 0.0
-            if mtime != self._mtime:
-                self.refresh()
-            elif self._rendered_day != date.today():
-                # The dashboard runs overnight. Arrow targets are computed at
-                # render, so a view drawn yesterday would bump a task into
-                # the past. Redraw on the date rolling over.
-                self._render()
-            self._schedule_poll()
+                try:
+                    mtime = self._tasks_path.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                if mtime != self._mtime:
+                    self.refresh()
+                elif self._rendered_day != date.today():
+                    # The dashboard runs overnight. Arrow targets are computed
+                    # at render, so a view drawn yesterday would bump a task
+                    # into the past. Redraw on the date rolling over.
+                    self._render()
+            except Exception:
+                logger.exception("Tasks poll failed")
+            finally:
+                self._schedule_poll()
 
         self._root.after(TASKS_POLL_INTERVAL_MS, _tick)
 
@@ -356,7 +363,8 @@ class TasksTab:
         self._text.tag_configure(tag, foreground=COLOR_LINK, underline=True)
 
         def _open(_event: Any, u: str = url) -> None:
-            webbrowser.open(u)
+            if is_safe_url(u):
+                webbrowser.open(u)
 
         self._text.tag_bind(tag, "<Button-1>", _open)
         self._text.tag_bind(

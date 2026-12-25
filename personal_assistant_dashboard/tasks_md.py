@@ -21,6 +21,7 @@ from personal_assistant_dashboard.utils import atomic_write_text
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _BULLET = re.compile(r"^(\s*)([-*])\s+(?:\[([ xX])\]\s*)?(.*)$")
 _MD_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_SAFE_URL = re.compile(r"(?:https?://|mailto:)", re.IGNORECASE)
 _BARE_URL = re.compile(r"https?://[^\s<>)\]]+")
 # A section heading is a due date when it starts with one. The PA marks
 # today's section "YYYY-MM-DD (TODAY)"; the marker goes stale if the
@@ -109,6 +110,11 @@ def set_done(path: Path, task: Task, done: bool) -> bool:
     return True
 
 
+def is_safe_url(url: str) -> bool:
+    """True for http(s) and mailto targets, the only ones the UI opens."""
+    return _SAFE_URL.match(url) is not None
+
+
 def split_links(text: str) -> list[tuple[str, str]]:
     """Split text into ``(display, url)`` chunks; url is "" for plain text.
 
@@ -119,7 +125,10 @@ def split_links(text: str) -> list[tuple[str, str]]:
     pos = 0
     for match in _MD_LINK.finditer(text):
         parts.extend(_split_bare(text[pos : match.start()]))
-        parts.append((match.group(1), match.group(2)))
+        # Only web and mail targets are clickable; any other scheme (file:,
+        # custom handlers) is shown as plain text, never opened.
+        url = match.group(2) if is_safe_url(match.group(2)) else ""
+        parts.append((match.group(1), url))
         pos = match.end()
     parts.extend(_split_bare(text[pos:]))
     return [p for p in parts if p[0]]
@@ -306,7 +315,7 @@ def _section_span(lines: list[str], heading_index: int) -> tuple[int, int]:
 
 
 def _drop_empty_date_section(lines: list[str], title: str) -> None:
-    """Remove a dated section left with no bullets.
+    """Remove a dated section left with nothing in it.
 
     Named buckets stay: "Demos to watch" is structure the user maintains,
     not a by-product of a due date.
@@ -317,7 +326,8 @@ def _drop_empty_date_section(lines: list[str], title: str) -> None:
         if heading != title:
             continue
         start, stop = _section_span(lines, index)
-        if any(_BULLET.match(line) for line in lines[start:stop]):
+        # Prose or notes under a date heading are not "empty".
+        if any(line.strip() for line in lines[start:stop]):
             return
         del lines[index:stop]
         return
