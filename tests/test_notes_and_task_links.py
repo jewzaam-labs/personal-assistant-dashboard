@@ -60,3 +60,36 @@ def test_is_safe_url() -> None:
 def test_split_links_drops_unsafe_markdown_target() -> None:
     assert split_links("[x](file:///etc/passwd)") == [("x", "")]
     assert split_links("[x](https://a/b)") == [("x", "https://a/b")]
+
+
+def _refresh_stub(path: Path) -> Any:
+    from types import SimpleNamespace
+
+    tab = SimpleNamespace(
+        _tasks_path=path,
+        _mtime=0.0,
+        _tasks=[],
+        _loaded=False,
+        _seen=set(),
+        _render=lambda: None,
+        status="",
+    )
+    tab._status_var = SimpleNamespace(set=lambda v: setattr(tab, "status", v))
+    return tab
+
+
+def test_refresh_non_utf8_reports_and_counts_as_loaded(
+    tmp_path: Path, caplog: Any
+) -> None:
+    from personal_assistant_dashboard.tasks_tab import TasksTab
+
+    path = tmp_path / "actions.md"
+    path.write_bytes(b"\xff\xfe\x00bad")
+    tab = _refresh_stub(path)
+    TasksTab.refresh(tab)
+    assert tab._loaded is True
+    assert tab.status == "actions.md is not valid UTF-8"
+    assert "not valid UTF-8" in caplog.text
+    missing = _refresh_stub(tmp_path / "missing.md")
+    TasksTab.refresh(missing)
+    assert missing.status == "missing.md not found"
