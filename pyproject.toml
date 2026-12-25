@@ -39,7 +39,7 @@ include = ["personal_assistant_dashboard*"]
 
 [tool.black]
 line-length = 88
-target-version = ["py313"]
+target-version = ["py312"]
 
 [tool.mypy]
 python_version = "3.12"
