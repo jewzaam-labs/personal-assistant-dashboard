@@ -189,8 +189,9 @@ class ChatClient:
             cwd=WORK_DIR,
             resume=resume,
         )
-        self._client = ClaudeSDKClient(options=options)
-        await self._client.connect()
+        client = ClaudeSDKClient(options=options)
+        await client.connect()
+        self._client = client  # only a connected client is kept
         self._next_resume_id = None
         logger.info("chat client connected")
 
@@ -235,9 +236,9 @@ class ChatClient:
             self._thread = None
 
     async def _disconnect(self) -> None:
-        if self._client:
-            await self._client.disconnect()
-            self._client = None
+        client, self._client = self._client, None
+        if client:
+            await client.disconnect()
 
     # -- messaging -----------------------------------------------------------
 

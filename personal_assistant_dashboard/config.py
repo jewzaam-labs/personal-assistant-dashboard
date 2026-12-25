@@ -154,10 +154,10 @@ _PA_CONFIG = Path.home() / ".claude" / "personal-assistant-config.json"
 def _load_pa_config() -> dict[str, Any]:
     """Load the PA config file, returning an empty dict on failure."""
     try:
-        data: dict[str, Any] = json.loads(_PA_CONFIG.read_text(encoding="utf-8"))
-        return data
-    except (OSError, json.JSONDecodeError, KeyError):
+        data = json.loads(_PA_CONFIG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # ValueError: bad JSON or bad UTF-8
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _resolve_work_dir() -> Path:
@@ -176,14 +176,13 @@ def _resolve_chat_model() -> str:
 WORK_DIR = _resolve_work_dir()
 CHAT_MODEL = _resolve_chat_model()
 ONE_ON_ONE_DOC_ID: str = str(
-    _load_pa_config().get(
-        "one_on_one_doc_id", "1L1urJl7-2WffrwtSLPKOIsC5PPiarK9OcoJRg6NiQiE"
-    )
+    _load_pa_config().get("one_on_one_doc_id")
+    or "1L1urJl7-2WffrwtSLPKOIsC5PPiarK9OcoJRg6NiQiE"
 )
 # Chrome profile *directory* name ("Default", "Profile 1"), not the display
 # name — see chrome://version "Profile Path". Empty means Chrome's last-used
 # profile.
-CHROME_PROFILE: str = str(_load_pa_config().get("chrome_profile", ""))
+CHROME_PROFILE: str = str(_load_pa_config().get("chrome_profile") or "")
 
 # Commands
 GWS_BINARY = "gws"
