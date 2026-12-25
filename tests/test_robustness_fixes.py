@@ -86,3 +86,13 @@ def test_ipc_survives_handler_exception(tmp_path: Path) -> None:
         assert done.wait(2)
     finally:
         ipc.close(server, path)
+
+
+def test_mutating_config_refuses_to_overwrite_malformed_file(tmp_path: Path) -> None:
+    path = config_manager._config_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    text = "jira:\n- tier: active\n- key: A-1\n"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        config_manager.add_calendar("x", repo_path=tmp_path)
+    assert path.read_text() == text
