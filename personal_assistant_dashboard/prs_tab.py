@@ -158,6 +158,32 @@ class _Tally:
         return "warning" if self.fail else "ok"
 
 
+def _load_str_set(path: Path) -> set[str]:
+    """Load a JSON list of strings; empty set (logged) on any bad content."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
+            raise ValueError("expected a JSON list of strings")
+        return set(data)
+    except (OSError, ValueError) as exc:  # ValueError covers JSONDecodeError
+        logger.warning("Ignoring unreadable state file %s: %s", path, exc)
+        return set()
+
+
+def _run_gh(args: list[str], timeout: int) -> "subprocess.CompletedProcess[str]":
+    """run_cmd that reports a timeout or missing binary as one failed call.
+
+    The fetch helpers count failures through _Tally; an exception would
+    abort the whole refresh instead.
+    """
+    try:
+        return run_cmd(args, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        logger.warning("gh call failed: %s", exc)
+        return subprocess.CompletedProcess(args, 1, "", str(exc))
+
+
 def _fetch_prs(query: str, tally: _Tally | None = None) -> list[dict[str, Any]] | None:
     """Run gh api search and return items list, None when the call failed.
 
@@ -165,7 +191,7 @@ def _fetch_prs(query: str, tally: _Tally | None = None) -> list[dict[str, Any]] 
     refresh wipes them from the tab.
     """
     tally = tally or _Tally()
-    result = run_cmd(
+    result = _run_gh(
         [
             "gh",
             "api",
@@ -203,7 +229,7 @@ def _fetch_review_meta(
     user's latest decision is CHANGES_REQUESTED.
     """
     tally = tally or _Tally()
-    user_result = run_cmd(["gh", "api", "user"], timeout=30)
+    user_result = _run_gh(["gh", "api", "user"], timeout=30)
     if not tally.record("user", user_result.returncode, user_result.stderr):
         return {}
     try:
@@ -221,7 +247,7 @@ def _fetch_review_meta(
         if not repo or not number:
             meta[url] = (0, False)
             continue
-        result = run_cmd(
+        result = _run_gh(
             ["gh", "api", "--paginate", f"/repos/{repo}/pulls/{number}/reviews"],
             timeout=30,
         )
@@ -268,7 +294,7 @@ def _fetch_incoming_change_requests(
         number = pr.get("number", "")
         if not repo or not number:
             continue
-        result = run_cmd(
+        result = _run_gh(
             ["gh", "api", "--paginate", f"/repos/{repo}/pulls/{number}/reviews"],
             timeout=30,
         )
@@ -351,7 +377,7 @@ def _fetch_pr_details(
             name,
             body,
         )
-        result = run_cmd(
+        result = _run_gh(
             ["gh", "api", "graphql", "-f", f"query={query}"],
             timeout=30,
         )
@@ -689,7 +715,9 @@ class PrsTab:
         self._refresh_btn.configure(fg=COLOR_PROGRESS)
         if show_status:
             self._status_var.set("Refreshing...")
-        thread = threading.Thread(target=self._do_refresh, daemon=True)
+        thread = threading.Thread(
+            target=self._do_refresh, daemon=True, name="pr-refresh"
+        )
         thread.start()
 
     def _schedule_auto_refresh(self, delay_ms: int | None = None) -> None:
@@ -1343,11 +1371,7 @@ class PrsTab:
         path = self._state_path / "dismissed_prs.json"
         if not path.exists():
             return
-        try:
-            with open(path) as f:
-                self._dismissed = set(json.load(f))
-        except (OSError, json.JSONDecodeError):
-            pass
+        self._dismissed = _load_str_set(path)
 
     def _save_dismissed(self) -> None:
         path = self._state_path / "dismissed_prs.json"
@@ -1425,11 +1449,7 @@ class PrsTab:
         path = self._state_path / "priority_prs.json"
         if not path.exists():
             return
-        try:
-            with open(path) as f:
-                self._priority = set(json.load(f))
-        except (OSError, json.JSONDecodeError):
-            pass
+        self._priority = _load_str_set(path)
 
     def _save_priority(self) -> None:
         path = self._state_path / "priority_prs.json"
@@ -1477,11 +1497,7 @@ class PrsTab:
         path = self._state_path / "starred_labels.json"
         if not path.exists():
             return
-        try:
-            with open(path) as f:
-                self._starred_labels = set(json.load(f))
-        except (OSError, json.JSONDecodeError):
-            pass
+        self._starred_labels = _load_str_set(path)
 
     def _save_starred_labels(self) -> None:
         path = self._state_path / "starred_labels.json"
