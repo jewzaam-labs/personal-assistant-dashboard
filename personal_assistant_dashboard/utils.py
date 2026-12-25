@@ -112,7 +112,7 @@ def atomic_write_text(path: Path, content: str) -> None:
 _MEETING_URL_PATTERN = re.compile(
     r"https?://(?:meet\.google\.com/[a-z-]+"
     r"|teams\.microsoft\.com/l/meetup-join/[^\s\"]+"
-    r"|[\w.]*zoom\.us/j/\d+[^\s\"]*)",
+    r"|(?:[\w-]+\.)*zoom\.us/j/\d+[^\s\"]*)",
     re.IGNORECASE,
 )
 
@@ -271,7 +271,7 @@ def get_gdoc_tab_url(doc_id: str, tab_name: str) -> str | None:
             else:
                 _logger.warning("gws docs get failed: %s", result.stderr[:200])
                 return None
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
             _logger.warning("Tab lookup failed: %s", exc)
             return None
 
@@ -319,10 +319,18 @@ def resolve_display_name(email: str) -> str | None:
                     name: str | None = person.get("names", [{}])[0].get("displayName")
                     _directory_name_cache[email] = name
                     return name
-    except (OSError, json.JSONDecodeError) as exc:
+            # Only a successful search with no match is cached; a failed
+            # lookup is retried on the next call.
+            _directory_name_cache[email] = None
+        else:
+            _logger.warning(
+                "Directory lookup failed (exit %s): %s",
+                result.returncode,
+                result.stderr[:200],
+            )
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         _logger.warning("Directory lookup failed: %s", exc)
 
-    _directory_name_cache[email] = None
     return None
 
 

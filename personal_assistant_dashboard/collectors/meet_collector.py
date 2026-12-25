@@ -95,9 +95,11 @@ def _get_user_resource_id() -> str | None:
             ],
             timeout=15,
         )
-    except (FileNotFoundError, Exception):
+    except Exception:
+        logger.warning("Meet user lookup failed", exc_info=True)
         return None
     if result.returncode != 0:
+        logger.warning("Meet user lookup failed: %s", result.stderr[:200])
         return None
     try:
         data = json.loads(result.stdout)
@@ -133,11 +135,11 @@ def _find_conference_records(
             ],
             timeout=15,
         )
-    except (FileNotFoundError, Exception):
-        logger.debug("Failed to query Meet API for code %s", meeting_code)
+    except Exception:
+        logger.warning("Failed to query Meet API for code %s", meeting_code)
         return []
     if result.returncode != 0:
-        logger.debug(
+        logger.warning(
             "Meet API error for %s: %s",
             meeting_code,
             result.stderr[:80],
@@ -172,9 +174,11 @@ def _user_in_conference(conference_name: str, user_id: str) -> bool:
             ],
             timeout=15,
         )
-    except (FileNotFoundError, Exception):
+    except Exception:
+        logger.warning("Meet participants query failed", exc_info=True)
         return False
     if result.returncode != 0:
+        logger.warning("Meet participants query failed: %s", result.stderr[:200])
         return False
     participants = _parse_ndjson(result.stdout, "participants")
     user_resource = f"users/{user_id}"
