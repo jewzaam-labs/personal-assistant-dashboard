@@ -3090,8 +3090,14 @@ class Dashboard:
 
         # Replace = insert first, then delete: a failed insert keeps the
         # original event instead of losing it.
+        # Refresh either way: the new event exists even if the delete failed.
         if old_event_id and not self._delete_old_event(old_event_id):
-            return
+            self._schedule(
+                self.log_console,
+                "Quick-edit: the new event was created but the old one could not "
+                "be deleted; delete it by hand",
+                "error",
+            )
         self._do_refresh()
 
     def _delete_old_event(self, event_id: str) -> bool:
