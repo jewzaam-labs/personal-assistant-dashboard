@@ -644,6 +644,8 @@ class Dashboard:
         self._topbar_usage_label.pack(side=tk.LEFT, padx=(0, 8))
 
         self._checkpoint_status_var = tk.StringVar(value="")
+        self._checkpoint_running = False
+        self._checkpoint_clear_id: str | None = None
         status_label = tk.Label(
             frame,
             textvariable=self._checkpoint_status_var,
@@ -717,16 +719,20 @@ class Dashboard:
         from personal_assistant_dashboard.checkpoint import run_checkpoint
         from personal_assistant_dashboard.config import WORK_DIR
 
+        if self._checkpoint_running:
+            return
+        self._checkpoint_running = True
         self._checkpoint_status_var.set("Running...")
 
         def _run() -> None:
             result = run_checkpoint(WORK_DIR)
             self._schedule(self._checkpoint_done, result.message, result.is_error)
 
-        threading.Thread(target=_run, daemon=True).start()
+        threading.Thread(target=_run, daemon=True, name="checkpoint").start()
 
     def _checkpoint_done(self, message: str, is_error: bool) -> None:
         """Update checkpoint status and auto-clear after 5 seconds."""
+        self._checkpoint_running = False
         self._checkpoint_status_var.set(message)
         self.log_console(
             f"Git checkpoint: {message}",
@@ -734,7 +740,11 @@ class Dashboard:
             "",
             "",
         )
-        self._root.after(5000, self._clear_checkpoint_status)
+        if self._checkpoint_clear_id is not None:
+            self._root.after_cancel(self._checkpoint_clear_id)
+        self._checkpoint_clear_id = self._root.after(
+            5000, self._clear_checkpoint_status
+        )
 
     def _clear_checkpoint_status(self) -> None:
         """Clear the checkpoint status label."""
@@ -1821,7 +1831,8 @@ class Dashboard:
             set_run_on_startup,
         )
 
-        set_run_on_startup(enabled=not get_run_on_startup())
+        if not set_run_on_startup(enabled=not get_run_on_startup()):
+            self.log_console("Could not update the autostart file (see log)", "error")
 
     def _toggle_topmost(self) -> None:
         """Toggle always-on-top window attribute."""
@@ -2571,12 +2582,11 @@ class Dashboard:
         urls += [u for u in get_notes_doc_urls(cal_event) if u not in urls]
 
         summary = cal_event.get("summary", "(no title)")
+        # Titles and URLs (meeting passcodes, private docs) stay out of INFO.
         logger.info(
-            "OPEN_EVENT_LINKS: %r urls=%s chrome_profile=%r",
-            summary,
-            urls,
-            CHROME_PROFILE,
+            "OPEN_EVENT_LINKS: %d urls chrome_profile=%r", len(urls), CHROME_PROFILE
         )
+        logger.debug("OPEN_EVENT_LINKS: %r urls=%s", summary, urls)
         if not urls:
             self.log_console(f"No links to open for {summary}", "warning")
             return
@@ -2587,7 +2597,7 @@ class Dashboard:
         argv = [CHROME_BINARY, "--new-window", *urls]
         if CHROME_PROFILE:
             argv.insert(1, f"--profile-directory={CHROME_PROFILE}")
-        logger.info("OPEN_EVENT_LINKS: launching %s", argv)
+        logger.debug("OPEN_EVENT_LINKS: launching %s", argv)
         # ponytail: unlinked temp file, not a pipe — if this launch becomes
         # the browser it logs to stderr for the whole session, and a pipe
         # nobody drains would block it once full.
@@ -2601,7 +2611,7 @@ class Dashboard:
                 stdout=subprocess.DEVNULL,
                 stderr=stderr_file,
             )
-            self.log_console(f"[Calendar] {' '.join(argv)}", "info")
+            self.log_console(f"[Calendar] opened {len(urls)} link(s)", "info")
         except OSError as exc:
             stderr_file.close()
             # Most likely PATH: XDG autostart does not get a login shell's.
@@ -2668,7 +2678,7 @@ class Dashboard:
 
         logger.info(
             "DOUBLE_CLICK: event=%r solo=%s",
-            hit_event.get("summary") if hit_event else None,
+            hit_event.get("id") if hit_event else None,
             _is_solo_event(hit_event) if hit_event else None,
         )
         if hit_event:
@@ -2817,6 +2827,7 @@ class Dashboard:
         popup.geometry(f"{self._s(340)}x{self._s(220)}")
         popup.transient(self._window)
         popup.update_idletasks()
+        popup.wait_visibility()  # grab_set on an unmapped window fails on X11
         popup.grab_set()
 
         # Title — label and entry on same row
@@ -3024,18 +3035,8 @@ class Dashboard:
         end_hour: float,
         old_event_id: str = "",
     ) -> None:
-        if old_event_id:
-            del_params = json.dumps({"calendarId": "primary", "eventId": old_event_id})
-            try:
-                run_cmd(
-                    ["gws", "calendar", "events", "delete", "--params", del_params],
-                    timeout=15,
-                )
-            except Exception as exc:
-                self._schedule(self._status_var.set, f"Error deleting: {exc}")
-                return
-
         current = self._current_date
+        end_hour = min(end_hour, 23 + 59 / 60)  # never past 23:59 on the same day
         start_h = int(start_hour)
         start_m = int((start_hour - start_h) * 60)
         end_h = int(end_hour)
@@ -3078,11 +3079,7 @@ class Dashboard:
                 ],
                 timeout=15,
             )
-            logger.info(
-                "GWS insert %s: exit=%d",
-                title,
-                result.returncode,
-            )
+            logger.info("GWS insert: exit=%d", result.returncode)
             if result.returncode != 0:
                 err = result.stderr.strip() or result.stdout.strip()
                 self._schedule(self._status_var.set, f"Error: {err[:80]}")
@@ -3091,7 +3088,38 @@ class Dashboard:
             self._schedule(self._status_var.set, f"Error: {exc}")
             return
 
+        # Replace = insert first, then delete: a failed insert keeps the
+        # original event instead of losing it.
+        # Refresh either way: the new event exists even if the delete failed.
+        if old_event_id and not self._delete_old_event(old_event_id):
+            self._schedule(
+                self.log_console,
+                "Quick-edit: the new event was created but the old one could not "
+                "be deleted; delete it by hand",
+                "error",
+            )
         self._do_refresh()
+
+    def _delete_old_event(self, event_id: str) -> bool:
+        """Delete the event a quick-edit replaced; report failure in the status."""
+        params = json.dumps({"calendarId": "primary", "eventId": event_id})
+        try:
+            result = run_cmd(
+                ["gws", "calendar", "events", "delete", "--params", params],
+                timeout=15,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Quick-edit: deleting old event %s failed: %s", event_id, exc
+            )
+            self._schedule(self._status_var.set, f"Error deleting old event: {exc}")
+            return False
+        logger.info("Quick-edit: delete %s exit=%d", event_id, result.returncode)
+        if result.returncode != 0:
+            err = result.stderr.strip() or result.stdout.strip()
+            self._schedule(self._status_var.set, f"Error deleting old: {err[:80]}")
+            return False
+        return True
 
     def _show_event_details(self, cal_event: CalendarEvent) -> None:
         """Show event details in the inline side panel."""
@@ -3277,7 +3305,8 @@ class Dashboard:
             text.insert(tk.END, label, tag_name)
 
             def open_url(_event: Any, u: str = url) -> None:
-                webbrowser.open(u)
+                if u.lower().startswith(("http://", "https://")):
+                    webbrowser.open(u)
 
             text.tag_bind(tag_name, "<Button-1>", open_url)
             text.tag_configure(tag_name, foreground=COLOR_LINK, underline=True)
@@ -3436,9 +3465,7 @@ class Dashboard:
                 timeout=15,
             )
             logger.info(
-                "GWS delete %s: exit=%d",
-                cal_event.get("summary", ""),
-                result.returncode,
+                "GWS delete %s: exit=%d", cal_event.get("id", ""), result.returncode
             )
             if result.returncode != 0:
                 err = result.stderr.strip() or result.stdout.strip()
@@ -3505,7 +3532,7 @@ class Dashboard:
             )
             logger.info(
                 "GWS patch %s -> %s: exit=%d",
-                cal_event.get("summary", ""),
+                cal_event.get("id", ""),
                 new_status,
                 result.returncode,
             )
@@ -3589,7 +3616,9 @@ class Dashboard:
         popup.geometry(f"{self._s(400)}x{self._s(320)}")
         popup.transient(self._window)
         popup.update_idletasks()
+        popup.wait_visibility()  # grab_set on an unmapped window fails on X11
         popup.grab_set()
+        popup.protocol("WM_DELETE_WINDOW", popup.destroy)  # destroy drops the grab
         popup.bind("<Escape>", lambda e: popup.destroy())
 
         viewing_year = self._current_date.year
@@ -3756,18 +3785,19 @@ class Dashboard:
             # Serialized with _do_refresh: both merge into the same event
             # files and move the recorded range.
             with self._cal_fetch_lock:
+                # The UI thread can change _current_date during the fetch.
+                target = self._current_date
                 until = self._collected_until or today
                 start = self._collected_start or today
-                if start <= self._current_date < until:
+                if start <= target < until:
                     return  # a queued fetch already covered this date
-                if self._current_date >= until:
+                if target >= until:
                     chunk_start = until
                     chunk_end = max(
-                        until + timedelta(days=7),
-                        self._current_date + timedelta(days=1),
+                        until + timedelta(days=7), target + timedelta(days=1)
                     )
                 else:
-                    chunk_start = min(start - timedelta(days=7), self._current_date)
+                    chunk_start = min(start - timedelta(days=7), target)
                     chunk_end = start
 
                 collect_all_calendars_window(
@@ -3777,7 +3807,7 @@ class Dashboard:
                     repo_path=self._state_path,
                     strict=True,
                 )
-                if self._current_date >= until:
+                if target >= until:
                     self._collected_until = chunk_end
                     self._collected_start = start
                 else:
@@ -3792,8 +3822,8 @@ class Dashboard:
             for path in sorted((self._state_path / "calendar").glob("events*.json")):
                 try:
                     all_events.extend(json.loads(path.read_text()))
-                except (json.JSONDecodeError, OSError):
-                    pass
+                except (json.JSONDecodeError, OSError) as exc:
+                    logger.warning("Skipping unreadable %s: %s", path, exc)
 
             self._schedule(self._on_extended_data, all_events)
         except Exception as exc:
@@ -3884,8 +3914,8 @@ class Dashboard:
                 ):
                     try:
                         cached.extend(json.loads(path.read_text()))
-                    except (json.JSONDecodeError, OSError):
-                        pass
+                    except (json.JSONDecodeError, OSError) as exc:
+                        logger.warning("Skipping unreadable %s: %s", path, exc)
                 if cached:
                     self._schedule(self._show_cached_events, cached)
 
@@ -3933,8 +3963,8 @@ class Dashboard:
                     try:
                         with open(abs_path) as f:
                             all_events.extend(json.load(f))
-                    except (json.JSONDecodeError, OSError):
-                        pass
+                    except (json.JSONDecodeError, OSError) as exc:
+                        logger.warning("Skipping unreadable %s: %s", abs_path, exc)
 
             all_conflicts: list[Any] = []
             all_changes: list[Any] = []
@@ -4875,7 +4905,7 @@ def _render_html_description(
             text_widget.insert(tk.END, before)
 
         # Insert the link as clickable text
-        url = match.group(1)
+        url = unescape(match.group(1))
         link_text = re.sub(r"<[^>]+>", "", match.group(2))
         link_text = unescape(link_text).strip()
         if not link_text:
