@@ -7,6 +7,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from personal_assistant_dashboard.config import CHAT_LOG_RELPATH
 from personal_assistant_dashboard.utils import run_cmd
 
 
@@ -21,7 +22,11 @@ class CheckpointResult:
 def run_checkpoint(work_dir: Path) -> CheckpointResult:
     """Run git add/commit/push synchronously. Call from a background thread."""
     try:
-        result = run_cmd(["git", "add", "."], cwd=work_dir, timeout=30)
+        result = run_cmd(
+            ["git", "add", ".", f":(exclude){CHAT_LOG_RELPATH}"],
+            cwd=work_dir,
+            timeout=30,
+        )
         if result.returncode != 0:
             return CheckpointResult(
                 f"add failed: {result.stderr.strip()}", is_error=True

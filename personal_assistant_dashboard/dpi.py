@@ -15,6 +15,7 @@ Detection order (first match wins):
 """
 
 import logging
+import math
 import os
 import subprocess
 import sys
@@ -40,7 +41,7 @@ def _screen_physical_dpi(root: tk.Tk) -> float | None:
             logger.debug("screen metrics: %dpx / %dmm = %.0f DPI", px_w, mm_w, dpi)
             return dpi
     except Exception:
-        pass
+        logger.debug("screen DPI probe failed", exc_info=True)
     return None
 
 
@@ -60,8 +61,29 @@ def _xft_dpi() -> float | None:
                     logger.debug("Xft.dpi: %.0f", dpi)
                     return dpi
     except Exception:
-        pass
+        logger.debug("Xft.dpi probe failed", exc_info=True)
     return None
+
+
+def _valid_factor(factor: float) -> bool:
+    """A usable scale is finite and positive."""
+    return math.isfinite(factor) and factor > 0
+
+
+def _env_scale() -> float | None:
+    """Explicit ``PA_DASHBOARD_SCALE`` override, or None when unset/invalid."""
+    env_val = os.environ.get("PA_DASHBOARD_SCALE")
+    if not env_val:
+        return None
+    try:
+        factor = float(env_val)
+        if not _valid_factor(factor):
+            raise ValueError(env_val)
+    except ValueError:
+        logger.warning("invalid PA_DASHBOARD_SCALE value: %s", env_val)
+        return None
+    logger.info("PA_DASHBOARD_SCALE override: %.2f", factor)
+    return factor
 
 
 def detect_scale_factor(root: tk.Tk) -> float:
@@ -69,15 +91,9 @@ def detect_scale_factor(root: tk.Tk) -> float:
 
     A return value of 1.0 means no additional scaling is needed.
     """
-    # --- explicit override via env var ---
-    env_val = os.environ.get("PA_DASHBOARD_SCALE")
-    if env_val:
-        try:
-            factor = float(env_val)
-            logger.info("PA_DASHBOARD_SCALE override: %.2f", factor)
-            return factor
-        except ValueError:
-            logger.warning("invalid PA_DASHBOARD_SCALE value: %s", env_val)
+    env_factor = _env_scale()
+    if env_factor is not None:
+        return env_factor
 
     if sys.platform != "linux":
         return 1.0
@@ -125,6 +141,9 @@ def apply_dpi_scaling(root: tk.Tk, *, override: float | None = None) -> float:
     logger.debug("default tk scaling: %.3f (%.0f DPI)", current, current * 72)
 
     factor = override if override is not None else detect_scale_factor(root)
+    if not _valid_factor(factor):
+        logger.warning("invalid scale factor %r, using 1.0", factor)
+        return 1.0
 
     if abs(factor - 1.0) < 0.05:
         logger.debug("scale factor ~1.0, no adjustment needed")
