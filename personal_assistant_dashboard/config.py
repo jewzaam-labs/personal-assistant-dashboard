@@ -174,6 +174,8 @@ def _resolve_chat_model() -> str:
 
 
 WORK_DIR = _resolve_work_dir()
+# Chat-log directory under WORK_DIR; chat_tab writes it, checkpoint excludes it.
+CHAT_LOG_RELPATH = "scratch/chat-log"
 CHAT_MODEL = _resolve_chat_model()
 ONE_ON_ONE_DOC_ID: str = str(
     _load_pa_config().get("one_on_one_doc_id")
