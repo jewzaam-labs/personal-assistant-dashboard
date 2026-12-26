@@ -15,6 +15,7 @@ from personal_assistant_dashboard.info_tab import short_model_name
 from personal_assistant_dashboard.models import ConsoleLogCallback, NotifyTabCallback
 from personal_assistant_dashboard.config import (
     WORK_DIR,
+    CHAT_LOG_RELPATH,
     BG_OUTPUT,
     BORDER_COLOR,
     COLOR_ASSISTANT,
@@ -35,7 +36,7 @@ from personal_assistant_dashboard.config import (
 
 logger = logging.getLogger(__name__)
 
-CHAT_LOG_DIR = WORK_DIR / "scratch" / "chat-log"
+CHAT_LOG_DIR = WORK_DIR / CHAT_LOG_RELPATH
 _CHAT_LOG_ENTRY = re.compile(
     r"^## (You|Claude) \(([^)]+)\)\n(.*?)(?=^## (?:You|Claude) \(|\Z)",
     re.MULTILINE | re.DOTALL,
