@@ -210,6 +210,9 @@ class Dashboard:
         # the recorded range; without serialization a refresh that started
         # with the 14-day window can finish after an extend and clobber it.
         self._cal_fetch_lock = threading.Lock()
+        # Held across each check-flag / set-flag / start-thread sequence so two
+        # callers cannot both pass the check and start a second thread.
+        self._start_lock = threading.Lock()
         self._extending_range = False
         # Post-edit refreshes run alongside the auto-refresh, so an older
         # fetch can finish last; each refresh takes a number at start and
@@ -719,20 +722,21 @@ class Dashboard:
         from personal_assistant_dashboard.checkpoint import run_checkpoint
         from personal_assistant_dashboard.config import WORK_DIR
 
-        if self._checkpoint_running:
-            return
-        self._checkpoint_running = True
-        self._checkpoint_status_var.set("Running...")
-
         def _run() -> None:
             result = run_checkpoint(WORK_DIR)
             self._schedule(self._checkpoint_done, result.message, result.is_error)
 
-        threading.Thread(target=_run, daemon=True, name="checkpoint").start()
+        with self._start_lock:
+            if self._checkpoint_running:
+                return
+            self._checkpoint_running = True
+            threading.Thread(target=_run, daemon=True, name="checkpoint").start()
+        self._checkpoint_status_var.set("Running...")
 
     def _checkpoint_done(self, message: str, is_error: bool) -> None:
         """Update checkpoint status and auto-clear after 5 seconds."""
-        self._checkpoint_running = False
+        with self._start_lock:
+            self._checkpoint_running = False
         self._checkpoint_status_var.set(message)
         self.log_console(
             f"Git checkpoint: {message}",
@@ -3761,14 +3765,16 @@ class Dashboard:
         if self._collected_start and self._current_date < self._collected_start:
             needs_fetch = True
         if needs_fetch:
-            self._extending_range = True
+            with self._start_lock:
+                if self._extending_range:
+                    return  # one fetch at a time; it re-checks when it finishes
+                self._extending_range = True
+                threading.Thread(
+                    target=self._do_extend_range,
+                    daemon=True,
+                    name="extend-range",
+                ).start()
             self._status_var.set("Fetching events...")
-            thread = threading.Thread(
-                target=self._do_extend_range,
-                daemon=True,
-                name="extend-range",
-            )
-            thread.start()
 
     def _do_extend_range(self) -> None:
         """Background: pull only the uncovered slice past a cache boundary."""
@@ -3833,7 +3839,8 @@ class Dashboard:
             self._schedule(self._end_extend_range, fetched)
 
     def _end_extend_range(self, fetched: bool) -> None:
-        self._extending_range = False
+        with self._start_lock:
+            self._extending_range = False
         if fetched:
             # The user may have navigated further while this fetch ran.
             self._extend_range_if_needed()
@@ -3864,19 +3871,19 @@ class Dashboard:
         self.refresh(wide=self._search_mode)
 
     def refresh(self, *, wide: bool = False) -> None:
-        if self._cal_refreshing:
-            return  # previous collection still running
-        self._cal_refreshing = True
+        with self._start_lock:
+            if self._cal_refreshing:
+                return  # previous collection still running
+            self._cal_refreshing = True
+            threading.Thread(
+                target=self._do_guarded_refresh,
+                args=(wide,),
+                daemon=True,
+                name="dashboard-refresh",
+            ).start()
         self._cal_refresh_btn.configure(fg=COLOR_PROGRESS)
         self._dismiss_context_menu()
         self._status_var.set("Collecting...")
-        thread = threading.Thread(
-            target=self._do_guarded_refresh,
-            args=(wide,),
-            daemon=True,
-            name="dashboard-refresh",
-        )
-        thread.start()
 
     def _do_guarded_refresh(self, wide: bool = False) -> None:
         # ponytail: post-edit refreshes call _do_refresh directly and bypass
@@ -3888,7 +3895,8 @@ class Dashboard:
             self._schedule(self._end_cal_refresh)
 
     def _end_cal_refresh(self) -> None:
-        self._cal_refreshing = False
+        with self._start_lock:
+            self._cal_refreshing = False
         self._cal_refresh_btn.configure(fg=FG_TEXT)
 
     def _do_refresh(self, *, wide: bool = False) -> None:
