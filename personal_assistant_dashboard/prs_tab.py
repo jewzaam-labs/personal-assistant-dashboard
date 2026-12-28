@@ -470,6 +470,9 @@ class PrsTab:
         self._auto_refresh_ms = 5 * 60 * 1000
         self._auto_refresh_id: str | None = None
         self._refreshing = False
+        # Held across check / set / thread start so two callers cannot both
+        # pass the check and start a second refresh thread.
+        self._refresh_lock = threading.Lock()
         self._skipped_refreshes = 0
         self._empty_streak: dict[str, int] = {}
         self._load_dismissed()
@@ -702,7 +705,14 @@ class PrsTab:
         self._text.tag_configure("scode_bracket", foreground=FG_DIM)
 
     def refresh(self, *, show_status: bool = True) -> None:
-        if self._refreshing:
+        with self._refresh_lock:
+            started = not self._refreshing
+            if started:
+                self._refreshing = True
+                threading.Thread(
+                    target=self._do_refresh, daemon=True, name="pr-refresh"
+                ).start()
+        if not started:
             self._skipped_refreshes += 1
             tag = "error" if self._skipped_refreshes > 6 else "warning"
             n = self._skipped_refreshes
@@ -711,14 +721,9 @@ class PrsTab:
                 tag,
             )
             return
-        self._refreshing = True
         self._refresh_btn.configure(fg=COLOR_PROGRESS)
         if show_status:
             self._status_var.set("Refreshing...")
-        thread = threading.Thread(
-            target=self._do_refresh, daemon=True, name="pr-refresh"
-        )
-        thread.start()
 
     def _schedule_auto_refresh(self, delay_ms: int | None = None) -> None:
         def _tick() -> None:
@@ -811,7 +816,8 @@ class PrsTab:
             self._schedule(self._apply_health, tally)
         except Exception:
             logger.exception("PR refresh failed")
-            self._refreshing = False
+            with self._refresh_lock:
+                self._refreshing = False
             self._schedule(self._refresh_btn.configure, {"fg": FG_TEXT})
             tally.crashed = True
             self._schedule(self._apply_health, tally)
@@ -895,7 +901,8 @@ class PrsTab:
         diffstat: dict[str, tuple[int, int]],
         repo_private: dict[str, bool],
     ) -> None:
-        self._refreshing = False
+        with self._refresh_lock:
+            self._refreshing = False
         self._refresh_btn.configure(fg=FG_TEXT)
         self._skipped_refreshes = 0
         # Only direct requests alert; team requests show but stay quiet.
